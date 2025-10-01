@@ -109,6 +109,17 @@
               "name": "streamid_adapter",
               "addon": "streamid_adapter",
               "property": {}
+            },
+            {
+              "type": "extension",
+              "name": "vad",
+              "addon": "ten_vad_python",
+              "property": {
+                "vad_threshold": 0.5,
+                "silence_duration_ms": 1000,
+                "prefix_padding_ms": 120,
+                "hop_size_ms": 16
+              }
             }
           ],
           "connections": [
@@ -136,6 +147,17 @@
                     },
                     {
                       "extension": "brick_machine_tool"
+                    }
+                  ]
+                },
+                {
+                  "names": [
+                    "start_of_sentence",
+                    "end_of_sentence"
+                  ],
+                  "source": [
+                    {
+                      "extension": "vad"
                     }
                   ]
                 }
@@ -190,6 +212,9 @@
                   "dest": [
                     {
                       "extension": "stt"
+                    },
+                    {
+                      "extension": "vad"
                     }
                   ]
                 }
