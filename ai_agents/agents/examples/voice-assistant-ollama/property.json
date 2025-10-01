@@ -31,22 +31,25 @@
               "property": {
                 "params": {
                   "api_key": "${env:DEEPGRAM_API_KEY}",
-                  "language": "en-US"
+                  "language": "zh-CN",
+                  "detect_language": true
                 }
               }
             },
             {
               "type": "extension",
               "name": "llm",
-              "addon": "ollama_python",
+              "addon": "openai_llm2_python",
               "extension_group": "chatgpt",
               "property": {
-                "base_url": "http://192.168.68.102/v1",
-                "model": "deepseek-r1",
-                "max_tokens": 512,
-                "prompt": "",
-                "greeting": "TEN Agent connected. How can I help you today?",
-                "max_memory_length": 10
+                "api_key": "ollama",
+                "base_url": "http://192.168.68.102:11434/v1",
+                "model": "qwen2.5:7b",
+                "temperature": 0.3,
+                "max_tokens": 100,
+                "prompt": "You are a voice-controlled hardware assistant. You control brick-making machine hardware. Respond in the same language the user speaks. When users ask you to control hardware (power on/off, start/stop, adjust settings), acknowledge and execute. Keep responses very brief and conversational. 你是一个声控硬件助手，控制制砖机硬件。用用户说的语言回答。当用户要求控制硬件时，确认并执行。回答要非常简短。",
+                "max_memory_length": 10,
+                "greeting": "制砖机已就绪，请说出指令。Brick machine ready, say your command."
               }
             },
             {
@@ -60,8 +63,10 @@
                 "params": {
                   "key": "${env:ELEVENLABS_TTS_KEY}",
                   "model_id": "eleven_multilingual_v2",
-                  "voice_id": "pNInz6obpgDQGcFmaJgB",
-                  "output_format": "pcm_16000"
+                  "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+                  "output_format": "pcm_16000",
+                  "stability": 0.5,
+                  "similarity_boost": 0.75
                 }
               }
             },
@@ -71,7 +76,7 @@
               "addon": "main_python",
               "extension_group": "control",
               "property": {
-                "greeting": "TEN Agent connected. How can I help you today?"
+                "greeting": "制砖机已就绪，请说出指令。"
               }
             },
             {
@@ -88,6 +93,15 @@
               "extension_group": "default",
               "property": {
                 "api_key": "${env:WEATHERAPI_API_KEY|}"
+              }
+            },
+            {
+              "type": "extension",
+              "name": "brick_machine_tool",
+              "addon": "brick_machine_tool_python",
+              "extension_group": "default",
+              "property": {
+                "enabled": true
               }
             },
             {
@@ -119,6 +133,9 @@
                   "source": [
                     {
                       "extension": "weatherapi_tool_python"
+                    },
+                    {
+                      "extension": "brick_machine_tool"
                     }
                   ]
                 }
