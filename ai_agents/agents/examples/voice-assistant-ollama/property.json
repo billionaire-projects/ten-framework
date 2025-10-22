@@ -55,18 +55,17 @@
             {
               "type": "extension",
               "name": "tts",
-              "addon": "elevenlabs_tts2_python",
+              "addon": "cosyvoice_tts_python",
               "extension_group": "tts",
               "property": {
                 "dump": false,
                 "dump_path": "./",
                 "params": {
-                  "key": "${env:ELEVENLABS_TTS_KEY}",
-                  "model_id": "eleven_multilingual_v2",
-                  "voice_id": "pFZP5JQG7iQjIQuC4Bku",
-                  "output_format": "pcm_16000",
-                  "stability": 0.5,
-                  "similarity_boost": 0.75
+                  "base_url": "${env:COSYVOICE_BASE_URL|http://host.docker.internal:50000}",
+                  "voice": "中文女",
+                  "inference_mode": "sft",
+                  "sample_rate": 16000,
+                  "timeout": 30
                 }
               }
             },

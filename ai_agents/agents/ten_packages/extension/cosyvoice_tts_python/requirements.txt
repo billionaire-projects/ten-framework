@@ -1,0 +1,3 @@
+# HTTP client for CosyVoice FastAPI service
+aiohttp>=3.8.0
+

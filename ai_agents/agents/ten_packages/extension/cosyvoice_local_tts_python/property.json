@@ -1,0 +1,13 @@
+{
+    "dump": false,
+    "dump_path": "/tmp",
+    "params": {
+        "model_dir": "${env:COSYVOICE_MODEL_DIR|/Users/yadongliu/WorkSpace/voice_assitant_brick_machine/external/CosyVoice/pretrained_models/CosyVoice2-0.5B}",
+        "model_type": "cosyvoice2",
+        "inference_mode": "sft",
+        "voice": "中文女",
+        "sample_rate": 16000,
+        "speed": 1.0
+    }
+}
+

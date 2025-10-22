@@ -1,0 +1,14 @@
+# CosyVoice dependencies are expected to be installed separately
+# See README.md for installation instructions
+
+# Core dependencies (should already be available from CosyVoice)
+torch>=2.0.0
+torchaudio>=2.0.0
+numpy>=1.20.0
+
+# These should be installed as part of CosyVoice setup
+# modelscope
+# onnxruntime
+# scipy
+# librosa
+
