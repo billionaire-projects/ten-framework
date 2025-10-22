@@ -18,7 +18,9 @@ class CosyVoiceTTSConfig(BaseModel):
 
     # Connection settings
     timeout: int = 30  # Request timeout in seconds
-    sample_rate: int = 16000  # Expected audio sample rate
+    sample_rate: int = (
+        22050  # Expected audio sample rate (CosyVoice-300M: 22050, CosyVoice2: 24000)
+    )
 
     # Debug and dump settings
     dump: bool = False

@@ -93,6 +93,8 @@ class MainControlExtension(AsyncExtension):
 
     @agent_event_handler(LLMResponseEvent)
     async def _on_llm_response(self, event: LLMResponseEvent):
+        # Stream TTS at sentence boundaries for responsiveness
+        # Note: parse_sentences only splits at . 。 ? ？ ! ！ (not commas!)
         if not event.is_final and event.type == "message":
             sentences, self.sentence_fragment = parse_sentences(
                 self.sentence_fragment, event.delta

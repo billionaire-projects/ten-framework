@@ -10,7 +10,9 @@ from ten_runtime import AsyncTenEnv, Cmd, CmdResult, Data, Loc, TenError
 
 
 def is_punctuation(char):
-    if char in [",", "，", ".", "。", "?", "？", "!", "！"]:
+    # Only split at sentence-ending punctuation for natural, fluent TTS
+    # Commas removed to avoid unnatural pauses mid-sentence
+    if char in [".", "。", "?", "？", "!", "！"]:
         return True
     return False
 

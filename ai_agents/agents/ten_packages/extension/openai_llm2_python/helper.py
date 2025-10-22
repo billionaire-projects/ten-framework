@@ -20,7 +20,9 @@ def get_current_time():
 
 
 def is_punctuation(char):
-    if char in [",", "，", ".", "。", "?", "？", "!", "！"]:
+    # Only split on sentence-ending punctuation, not commas
+    # This prevents weird pauses in TTS for phrases with commas
+    if char in [".", "。", "?", "？", "!", "！"]:
         return True
     return False
 

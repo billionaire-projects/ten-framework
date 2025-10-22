@@ -1,6 +1,5 @@
 import asyncio
 import aiohttp
-import numpy as np
 from typing import Optional
 
 from .config import CosyVoiceTTSConfig
@@ -12,23 +11,9 @@ MESSAGE_TYPE_CMD_COMPLETE = 2
 MESSAGE_TYPE_CMD_ERROR = 3
 MESSAGE_TYPE_CMD_CANCEL = 4
 
-ERROR_CODE_TTS_FAILED = -1
-
-
-class CosyVoiceTTSTaskFailedException(Exception):
-    """Exception raised when CosyVoice TTS task fails"""
-
-    error_code: int
-    error_msg: str
-
-    def __init__(self, error_code: int, error_msg: str):
-        self.error_code = error_code
-        self.error_msg = error_msg
-        super().__init__(f"TTS task failed: {error_msg} (code: {error_code})")
-
 
 class CosyVoiceHTTPClient:
-    """Client for CosyVoice FastAPI service."""
+    """Client for CosyVoice FastAPI service (sequential processing with queue)."""
 
     def __init__(
         self,
@@ -36,147 +21,149 @@ class CosyVoiceHTTPClient:
         ten_env: AsyncTenEnv,
         vendor: str,
     ):
-        # Configuration and environment
         self.config = config
         self.ten_env = ten_env
         self.vendor = vendor
-
-        # HTTP session
         self.session: Optional[aiohttp.ClientSession] = None
 
-        # Communication queue for audio data
-        self._receive_queue: asyncio.Queue[tuple[bool, int, str | bytes | None]] = (
-            asyncio.Queue()
-        )
-
-        # Control flags
+        # Queue to ensure sequential TTS processing
+        self._synthesis_queue: asyncio.Queue[tuple[str, bool, object]] = asyncio.Queue()
+        self._processing_task: Optional[asyncio.Task] = None
         self._cancelled = False
-        self._synthesizing = False
 
-    async def start(self) -> None:
-        """Start the HTTP client."""
-        self.session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=self.config.timeout)
-        )
-        self.ten_env.log_info(
-            f"CosyVoice HTTP client initialized with base_url: {self.config.base_url}"
-        )
+    async def start(self):
+        """Initialize HTTP session and start processing queue"""
+        if self.session is None:
+            timeout = aiohttp.ClientTimeout(total=self.config.timeout)
+            self.session = aiohttp.ClientSession(timeout=timeout)
+            self.ten_env.log_info("CosyVoice HTTP client session started")
 
-    async def stop(self) -> None:
-        """Stop the HTTP client and cleanup."""
+        # Start queue processing task
+        if self._processing_task is None:
+            self._processing_task = asyncio.create_task(self._process_queue())
+            self.ten_env.log_info("Started sequential synthesis queue processor")
+
+    async def stop(self):
+        """Close HTTP session and stop queue processor"""
+        # Stop queue processor
+        if self._processing_task:
+            self._processing_task.cancel()
+            try:
+                await self._processing_task
+            except asyncio.CancelledError:
+                pass
+            self._processing_task = None
+
         if self.session:
             await self.session.close()
             self.session = None
+            self.ten_env.log_info("CosyVoice HTTP client stopped")
 
-    def cancel(self) -> None:
-        """Cancel current TTS operation."""
+    def cancel(self):
+        """Cancel current TTS request and clear queue"""
         self._cancelled = True
-        self.ten_env.log_info("TTS operation cancelled")
 
-    def complete(self) -> None:
-        """Complete current TTS operation."""
-        self._synthesizing = False
-        self.ten_env.log_info("TTS operation completed")
+        # Clear pending synthesis requests
+        while not self._synthesis_queue.empty():
+            try:
+                self._synthesis_queue.get_nowait()
+                self._synthesis_queue.task_done()
+            except asyncio.QueueEmpty:
+                break
 
-    async def synthesize_audio(self, text: str, text_input_end: bool) -> None:
+        self.ten_env.log_info("CosyVoice HTTP client cancelled and queue cleared")
+
+    def complete(self):
+        """Mark current request as complete"""
+        self.ten_env.log_info("CosyVoice HTTP client completed")
+
+    async def synthesize_audio(self, text: str, text_input_end: bool, extension):
         """
-        Synthesize audio from text using CosyVoice FastAPI service.
-        This makes HTTP requests and puts audio chunks in the queue.
+        Queue text for synthesis. The queue processor ensures sequential order.
         """
-        if not self.session:
-            error_msg = "HTTP session not initialized"
-            self.ten_env.log_error(error_msg)
-            await self._receive_queue.put((True, MESSAGE_TYPE_CMD_ERROR, error_msg))
-            return
+        self.ten_env.log_info(
+            f"Queueing TTS synthesis, text: {text}, input_end: {text_input_end}"
+        )
+
+        # Add to queue for sequential processing
+        await self._synthesis_queue.put((text, text_input_end, extension))
+
+    async def _process_queue(self):
+        """Process synthesis requests sequentially from the queue"""
+        while True:
+            try:
+                # Wait for next synthesis request
+                text, text_input_end, extension = await self._synthesis_queue.get()
+
+                # Process it sequentially (await completion) with error handling
+                try:
+                    await self._synthesize_task(text, text_input_end, extension)
+                except Exception as synth_error:
+                    self.ten_env.log_error(
+                        f"TTS synthesis failed (continuing queue): {synth_error}"
+                    )
+                    # Don't block the queue if one synthesis fails
+
+                self._synthesis_queue.task_done()
+            except asyncio.CancelledError:
+                self.ten_env.log_info("Queue processor cancelled")
+                break
+            except Exception as e:
+                self.ten_env.log_error(f"Queue processor critical error: {e}")
+                import traceback
+
+                self.ten_env.log_error(traceback.format_exc())
+
+    async def _synthesize_task(self, text: str, text_input_end: bool, extension):
+        """Internal task to handle HTTP streaming and send audio directly"""
+        # Don't block multiple requests - each text chunk should be synthesized
+        self._cancelled = False
 
         try:
-            self._cancelled = False
-            self._synthesizing = True
+            if not self.session:
+                raise Exception("Session not initialized")
+
+            # Build URL (sft mode only for simplicity)
+            url = f"{self.config.base_url}/inference_sft"
 
             self.ten_env.log_info(
-                f"Requesting TTS from service: '{text}' with voice: {self.config.voice}, "
-                f"mode: {self.config.inference_mode}"
+                f"Requesting TTS from {url}, voice={self.config.voice}, text='{text}'"
             )
 
-            # Build request URL based on inference mode
-            endpoint = f"/inference_{self.config.inference_mode}"
-            url = f"{self.config.base_url}{endpoint}"
+            # Make HTTP GET request (matching official client.py)
+            data = {"tts_text": text, "spk_id": self.config.voice}
 
-            # Prepare request data based on mode
-            if self.config.inference_mode == "sft":
-                # Supervised fine-tuned mode
-                data = {"tts_text": text, "spk_id": self.config.voice}
-                files = None
-            elif self.config.inference_mode == "zero_shot":
-                # Zero-shot voice cloning
-                data = {"tts_text": text, "prompt_text": self.config.prompt_text}
-                # Would need to handle prompt_wav file upload
-                # For now, simplified version
-                files = None
-                self.ten_env.log_warn(
-                    "zero_shot mode requires prompt_wav - not fully implemented"
-                )
-            elif self.config.inference_mode == "instruct":
-                # Instruct-based synthesis
-                data = {
-                    "tts_text": text,
-                    "spk_id": self.config.voice,
-                    "instruct_text": self.config.instruct_text,
-                }
-                files = None
-            else:
-                # Default to sft
-                data = {"tts_text": text, "spk_id": self.config.voice}
-                files = None
-
-            # Make streaming HTTP request
-            async with self.session.post(url, data=data, files=files) as response:
+            async with self.session.get(url, data=data) as response:
                 if response.status != 200:
                     error_msg = f"HTTP {response.status}: {await response.text()}"
                     self.ten_env.log_error(f"TTS service error: {error_msg}")
-                    await self._receive_queue.put(
-                        (True, MESSAGE_TYPE_CMD_ERROR, error_msg)
-                    )
                     return
 
-                # Read streaming response
-                chunk_idx = 0
-                async for chunk in response.content.iter_chunked(16000):  # 16KB chunks
+                self.ten_env.log_info("Streaming audio from CosyVoice service...")
+                chunk_count = 0
+
+                # Stream response chunks and send directly to extension
+                async for chunk in response.content.iter_chunked(16000):
                     if self._cancelled:
-                        self.ten_env.log_info("Synthesis cancelled by user")
-                        await self._receive_queue.put(
-                            (True, MESSAGE_TYPE_CMD_CANCEL, None)
-                        )
+                        self.ten_env.log_info("Synthesis cancelled")
                         return
 
-                    if chunk:
-                        chunk_idx += 1
-                        self.ten_env.log_debug(
-                            f"Received audio chunk {chunk_idx}, size: {len(chunk)} bytes"
+                    if chunk and len(chunk) > 0:
+                        chunk_count += 1
+                        self.ten_env.log_info(
+                            f"Received audio data: {len(chunk)} bytes"
                         )
 
-                        # Put audio chunk in queue (not done yet)
-                        await self._receive_queue.put((False, MESSAGE_TYPE_PCM, chunk))
+                        # Send audio directly to extension
+                        await extension.send_tts_audio_data(chunk)
 
-            # Signal completion
-            if text_input_end and not self._cancelled:
-                self.ten_env.log_info(f"Synthesis completed, total chunks: {chunk_idx}")
-                await self._receive_queue.put((True, MESSAGE_TYPE_CMD_COMPLETE, None))
+                self.ten_env.log_info(
+                    f"Streaming complete for text '{text}', received {chunk_count} chunks"
+                )
 
-        except aiohttp.ClientError as e:
-            error_msg = f"HTTP request failed: {e}"
-            self.ten_env.log_error(error_msg)
-            await self._receive_queue.put((True, MESSAGE_TYPE_CMD_ERROR, error_msg))
         except Exception as e:
             error_msg = f"Synthesis failed: {e}"
             self.ten_env.log_error(error_msg)
-            await self._receive_queue.put((True, MESSAGE_TYPE_CMD_ERROR, error_msg))
-        finally:
-            self._synthesizing = False
+            import traceback
 
-    async def get_audio_data(self) -> tuple[bool, int, Optional[bytes | str]]:
-        """
-        Get audio data from the queue.
-        Returns: (done, message_type, data)
-        """
-        return await self._receive_queue.get()
+            self.ten_env.log_error(traceback.format_exc())
